@@ -661,6 +661,12 @@ function Usage({ user }: { user: User }) {
         <div key={v.created}>
           {v.uid} · {new Date(v.created).toLocaleTimeString()} · {v.status} ·{" "}
           {v.tokens_in ?? "—"} in / {v.tokens_out ?? "—"} out
+          {v.tokens_in != null && v.tokens_out != null && (
+            <strong>
+              {" "}
+              · {(v.tokens_in + v.tokens_out).toLocaleString()} tokens total
+            </strong>
+          )}
         </div>
       ))}
     </>

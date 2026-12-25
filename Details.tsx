@@ -94,6 +94,10 @@ export function Details({
     c = p.c,
     a = p.advice,
     days = schedule(t);
+  const [meter, metered] = useState<{
+    prompt_tokens: number;
+    completion_tokens: number;
+  }>();
   const [tab, show] = useState(tabs[0]),
     [day, select] = useState(0),
     [msg, note] = useState(""),
@@ -218,6 +222,7 @@ export function Details({
         day: i,
         job: crypto.randomUUID(),
       });
+      metered(result.usage);
       const additions: Place[] = result.additions.filter(
         (v: Place) => !p.stops.some((x) => x.id === v.id || x.name === v.name),
       );
@@ -301,6 +306,16 @@ export function Details({
           </button>
         </small>
       </section>
+      {meter?.prompt_tokens != null && meter?.completion_tokens != null && (
+        <p>
+          Last AI request ·{" "}
+          <strong>
+            {(meter.prompt_tokens + meter.completion_tokens).toLocaleString()}{" "}
+            tokens
+          </strong>{" "}
+          ({meter.prompt_tokens} input + {meter.completion_tokens} output)
+        </p>
+      )}
       <div role="status">{busy ? "Checking…" : msg}</div>
       {proposal && (
         <section className="panel">

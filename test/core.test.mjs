@@ -156,3 +156,60 @@ test("only nearby articles with coordinate evidence qualify for discovery", () =
     ["Louvre"],
   );
 });
+import { makePayload, personalize } from "../server/ai.mjs";
+test("Manali in Himachal yields a three-day route, other Manalis stay separate", async (t) => {
+  const c = {
+    name: "Manali",
+    region: "Himachal Pradesh",
+    country: "India",
+    cc: "IN",
+    lat: 32.2574,
+    lon: 77.17481,
+  };
+  const p = {
+    c,
+    stops: curated(c),
+    dates: ["2026-12-29", "2026-12-30", "2026-12-31"],
+  };
+  assert.equal(curated({ ...c, lat: 13.16, lon: 80.26 }).length, 0);
+  assert.equal(p.stops.length, 10);
+  assert.ok(!p.stops.some((x) => x.name.includes("Bhrigu")));
+  const usage = { prompt_tokens: 724, completion_tokens: 94 };
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      result: {
+        response: JSON.stringify({
+          order: p.stops.map((x) => x.id),
+          pack: ["Sun hat"],
+        }),
+        usage,
+      },
+    }),
+  );
+  const result = await personalize(
+    { CF_ACCOUNT_ID: "fixture" },
+    makePayload(p),
+  );
+  assert.deepEqual(result.usage, usage);
+  const days = schedule({
+    p,
+    f: {
+      pace: "Standard",
+      mode: "drive",
+      arrival: "09:00",
+      departure: "18:00",
+      interests: [],
+    },
+    pins: {},
+    omit: [],
+    order: { "-1": result.order },
+  });
+  assert.deepEqual(
+    days.map((d) => d.stops.length),
+    [3, 3, 3],
+  );
+  assert.equal(
+    new Set(days.flatMap((d) => d.stops.map((x) => x.place.name))).size,
+    9,
+  );
+});

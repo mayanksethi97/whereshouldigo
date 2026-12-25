@@ -72,6 +72,31 @@ export function distance(a, b) {
   );
 }
 export function curated(c) {
+  // Keep the standard city-break route in town. Nearby mountain treks need separate planning.
+  if (
+    c.cc === "IN" &&
+    c.name.toLowerCase() === "manali" &&
+    distance(c, { lat: 32.2574, lon: 77.17481 }) < 5
+  ) {
+    return [
+      ["Hidimba Devi Temple", 32.2484, 77.1801, "Heritage"],
+      ["Museum of Himachal Culture and Folk Art", 32.2475, 77.1806, "Museums"],
+      ["Old Manali market", 32.2561, 77.1769, "Markets"],
+      ["Manu Temple", 32.2594, 77.1753, "Heritage"],
+      ["Manali Club House", 32.2544, 77.1814, "Heritage"],
+      ["Manali Nature Park", 32.248, 77.187, "Nature"],
+      ["Himalayan Nyingmapa Buddhist Monastery", 32.2421, 77.1877, "Heritage"],
+      ["Van Vihar", 32.241, 77.189, "Nature"],
+      ["Mall Road, Manali", 32.243, 77.189, "Markets"],
+      ["Vashisht Temple", 32.265, 77.194, "Heritage"],
+    ].map(([name, lat, lon, type], i) => ({
+      id: "manali" + i,
+      name,
+      lat,
+      lon,
+      type,
+    }));
+  }
   const p = pilots.find((x) => x.name === c.name && distance(x, c) < 15);
   return p
     ? guide[p.name].map(([name, lat, lon, type], i) => ({

@@ -222,6 +222,13 @@ async function news(c) {
       date: seendate.slice(0, 8),
     }));
 }
+function manali(c) {
+  return (
+    c.cc === "IN" &&
+    c.name.toLowerCase() === "manali" &&
+    distance(c, { lat: 32.2574, lon: 77.17481 }) < 5
+  );
+}
 export async function plan(c, start, count, mode, key) {
   const first = DateTime.fromISO(start, { zone: c.zone });
   if (!first.isValid || first < DateTime.now().setZone(c.zone).startOf("day"))
@@ -236,6 +243,14 @@ export async function plan(c, start, count, mode, key) {
         .then((p) => (p.length || !key ? p : wiki(c)))
         .catch(() =>
           key && !curated(c).length ? wiki(c).catch(() => []) : curated(c),
+        )
+        .then((p) =>
+          manali(c)
+            ? p.filter(
+                (x) =>
+                  distance(c, x) < 5 && !/\b(trek|pass|bhrigu)\b/i.test(x.name),
+              )
+            : p,
         )
         .then(async (p) => [p, await matrix(p, key, mode).catch(() => null)]),
     ],
@@ -369,7 +384,8 @@ export function nearbyArticles(pages, c, existing) {
       !page.extract ||
       !Number.isFinite(pin.lat) ||
       !Number.isFinite(pin.lon) ||
-      distance(c, pin) > 25
+      distance(c, pin) > (manali(c) ? 5 : 25) ||
+      /\b(trek|mountain pass|bhrigu)\b/i.test(page.title)
     )
       continue;
     const text = (page.description || "") + " " + page.extract;

@@ -3,8 +3,8 @@ import { createClient } from "@supabase/supabase-js";
 import { randomUUID, createHmac } from "node:crypto";
 import { z } from "zod";
 import { role } from "../../server/auth.mjs";
-import { discover, resolve, plan, cities, places } from "../../server/data.mjs";
-import { infer } from "../../server/ai.mjs";
+import { resolve, plan, cities, places } from "../../server/data.mjs";
+import { makePayload, personalize } from "../../server/ai.mjs";
 const cfg = {
   auth: {
     persistSession: false,
@@ -240,27 +240,11 @@ export default async function handler(req) {
             day: integer.min(-1).max(6),
           })
           .parse(b);
-        result = await infer(e, { ...b.payload, ...pref });
+        result = await personalize(e, { ...b.payload, ...pref });
         status = "complete";
-        const additions = await discover(
-          result.titles,
-          b.payload.destination,
-          b.payload.stops,
-        ).catch(() => []);
-        if (!result.order.length && !additions.length)
-          return fail(
-            "No nearby suggestions could be verified. Your plan is unchanged.",
-          );
-        return answer({
-          order: [
-            ...result.order.slice(0, 1),
-            ...additions.map((v) => v.id),
-            ...result.order.slice(1),
-          ],
-          additions,
-          pack: result.pack,
-        });
+        return answer(result);
       } catch (err) {
+        if (err.usage) result = { usage: err.usage };
         if (err.message === "exhausted") status = "exhausted";
         return fail("AI unavailable. We kept your standard plan.", 503);
       } finally {
@@ -294,27 +278,7 @@ export default async function handler(req) {
     }
     const q = query.parse(b),
       p = await plan(c, q.start, q.count, q.mode, e.GEOAPIFY_KEY);
-    const payload = {
-      until: Date.now() + 3600000,
-      destination: {
-        name: c.name,
-        country: c.country,
-        region: c.region,
-        lat: c.lat,
-        lon: c.lon,
-      },
-      days: p.dates.map((date) => ({
-        date,
-        rain: p.weather?.find((w) => w.date === date)?.rain,
-      })),
-      stops: p.stops.slice(0, 26).map(({ id, type, lat, lon, name }) => ({
-        id,
-        type,
-        lat,
-        lon,
-        name: name.slice(0, 50),
-      })),
-    };
+    const payload = makePayload(p);
     return answer({ ...p, payload, sig: sign(payload) });
   } catch (err) {
     return fail(
