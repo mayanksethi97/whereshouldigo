@@ -141,14 +141,22 @@ export function schedule(t: Trip) {
           let start = now + move;
           const eat = !lunch && now < 840 && start + duration > 780;
           if (eat) start = Math.max(780, start) + 60;
-          if (start + duration > end) return [];
+          if (
+            start + duration > end ||
+            !fits(v.hours, d, start, start + duration)
+          )
+            return [];
           const rain = !!weather?.hours
             .slice(Math.floor(start / 60), Math.ceil((start + duration) / 60))
             .some((x) => x >= 60);
           const index = priority.indexOf(v.id);
           const score =
-            (t.pins[v.id] === i ? 100 : 0) +
-            (index >= 0 ? 8 - index * 0.22 : 0) +
+            (t.pins[v.id] === i ? 10000 : 0) +
+            (index >= 0
+              ? t.order[i]
+                ? 5000 - index * 100
+                : 8 - index * 0.22
+              : 0) +
             (f.interests.includes(v.type) ? 3 : 0) +
             ((rain || f.indoor) && v.type === "Museums" ? 4 : 0) -
             (last?.type === v.type ? 1 : 0) -
@@ -178,4 +186,36 @@ export function schedule(t: Trip) {
     );
     return { d, weather, stops, conflicts, lunch };
   });
+}
+
+// Only interpret unambiguous weekly OSM schedules. Retain the visible
+// hours warning for public holidays, seasonal schedules and unknown rules.
+export function fits(
+  hours: string | undefined,
+  day: string,
+  start: number,
+  end: number,
+) {
+  if (!hours || hours === "24/7") return true;
+  const names = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+  const wd = DateTime.fromISO(day).weekday - 1;
+  let fits = false;
+  for (const rule of hours.split(";")) {
+    const parts = rule
+      .trim()
+      .match(
+        /^(?:([A-Z][a-z])(?:-([A-Z][a-z]))?\s+)?(off|closed|\d\d:\d\d-\d\d:\d\d)$/,
+      );
+    if (!parts) return true;
+    const [, first, last, window] = parts;
+    const a = names.indexOf(first),
+      b = names.indexOf(last || first);
+    if (first && (a < 0 || b < 0)) return true;
+    if (first && (wd - a + 7) % 7 > (b - a + 7) % 7) continue;
+    if (window === "off" || window === "closed") return false;
+    const [open, close] = window.split("-").map(minutes);
+    if (close < open) return true;
+    if (start >= open && end <= close) fits = true;
+  }
+  return fits;
 }

@@ -559,8 +559,13 @@ function App() {
     const verify = () => {
       if (!document.hidden && !sample && user) load().catch(reset);
     };
+    const timer =
+      user && !sample ? window.setInterval(verify, 300000) : undefined;
+    window.addEventListener("pageshow", verify);
     document.addEventListener("visibilitychange", verify);
     return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("pageshow", verify);
       window.removeEventListener("expired", reset);
       document.removeEventListener("visibilitychange", verify);
     };

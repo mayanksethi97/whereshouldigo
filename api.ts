@@ -3,6 +3,7 @@ export const sample =
   import.meta.env.DEV &&
   location.hostname === "127.0.0.1" &&
   location.search === "?sample";
+let principal = "";
 let saved: Trip[] = [];
 export async function call(action: string, body: Record<string, unknown> = {}) {
   if (sample) {
@@ -38,7 +39,7 @@ export async function call(action: string, body: Record<string, unknown> = {}) {
     {
       method: "POST",
       headers: { "content-type": "application/json", "x-trip": "1" },
-      body: JSON.stringify({ action, ...body }),
+      body: JSON.stringify({ action, ...body, principal }),
     },
   );
   if (r.status === 401 && action !== "login")
@@ -47,5 +48,13 @@ export async function call(action: string, body: Record<string, unknown> = {}) {
     .json()
     .catch(() => ({ error: "Sign in requires the configured Netlify site." }));
   if (!r.ok || d?.error) throw Error(d.error || "Unavailable");
+  if (action === "me") {
+    if (principal && principal !== d.uid) {
+      location.reload();
+      throw Error("Session changed");
+    }
+    principal = d.uid;
+  }
+  if (action === "logout") principal = "";
   return d;
 }

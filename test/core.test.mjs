@@ -104,3 +104,12 @@ test("data gaps cannot certify safety", () => {
     /Review/,
   );
 });
+import { fits } from "../model.ts";
+test("weekly opening hours include the whole visit and respect closed days", () => {
+  assert.equal(
+    fits("Mo-Fr 09:00-17:00; Sa-Su off", "2027-01-02", 600, 660),
+    false,
+  );
+  assert.equal(fits("Mo-Fr 09:00-17:00", "2027-01-01", 960, 1040), false);
+  assert.equal(fits("Mo-Fr 09:00-17:00", "2027-01-01", 600, 660), true);
+});

@@ -725,3 +725,12 @@ progress {
     background: white;
   }
 }
+summary {
+  color: var(--teal);
+  font-size: 14px;
+  cursor: pointer;
+  font-weight: 600;
+}
+details p {
+  margin-top: 12px;
+}

@@ -107,7 +107,9 @@ export default async function handler(req) {
     const trips = () => db.from("travel_trips"),
       settings = () => db.from("travel_settings");
     const ai = e.AI_ENABLED === "true" && !!e.CF_ACCOUNT_ID && !!e.CF_AI_TOKEN;
-    if (a === "me") return answer({ email: user.email, owner, ai });
+    if (a === "me") return answer({ email: user.email, owner, ai, uid });
+    if (b.principal !== uid)
+      return fail("Your session changed. Sign in again.", 401);
     if (a === "list")
       return answer(
         (
@@ -198,7 +200,15 @@ export default async function handler(req) {
     const job = a === "ai" ? uuid.parse(b.job) : randomUUID();
     const sign = (payload) =>
       createHmac("sha256", key)
-        .update(JSON.stringify([uid, payload]))
+        .update(
+          JSON.stringify([uid, payload], (_, v) =>
+            v && typeof v === "object" && !Array.isArray(v)
+              ? Object.fromEntries(
+                  Object.entries(v).sort(([a], [b]) => a.localeCompare(b)),
+                )
+              : v,
+          ),
+        )
         .digest("hex");
     if (
       a === "ai" &&
@@ -272,15 +282,13 @@ export default async function handler(req) {
         date,
         rain: p.weather?.find((w) => w.date === date)?.rain,
       })),
-      stops: p.stops
-        .slice(0, 26)
-        .map(({ id, type, lat, lon, name }) => ({
-          id,
-          type,
-          lat,
-          lon,
-          name: name.slice(0, 50),
-        })),
+      stops: p.stops.slice(0, 26).map(({ id, type, lat, lon, name }) => ({
+        id,
+        type,
+        lat,
+        lon,
+        name: name.slice(0, 50),
+      })),
     };
     return answer({ ...p, payload, sig: sign(payload) });
   } catch (err) {

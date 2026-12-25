@@ -173,7 +173,12 @@ export function Details({
             Object.entries(t.pins).map(([id, d]) => [remap(id), d]),
           ),
           omit: t.omit.map(remap).filter(Boolean),
-          order: {},
+          order: Object.fromEntries(
+            Object.entries(t.order).map(([day, ids]) => [
+              day,
+              ids.map(remap).filter(Boolean),
+            ]),
+          ),
         });
       }
     });
@@ -391,6 +396,22 @@ export function Details({
                     ? "· Rain likely. Consider an indoor swap."
                     : ""}
                 </p>
+                <details>
+                  <summary>Why this stop?</summary>
+                  <p>
+                    {t.pins[v.id] === day ? "Pinned for this day. " : ""}
+                    {f.interests.includes(v.type)
+                      ? "Matches your interests. "
+                      : ""}
+                    {rain && v.type === "Museums"
+                      ? "Indoor option during likely rain. "
+                      : ""}
+                    {i
+                      ? "Fits after the previous visit including a transfer buffer."
+                      : "Fits your first available time slot."}{" "}
+                    Allow {end - start} minutes. Times are estimates.
+                  </p>
+                </details>
                 <div className="row">
                   <button
                     aria-pressed={t.pins[v.id] === day}
