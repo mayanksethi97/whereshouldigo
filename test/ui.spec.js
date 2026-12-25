@@ -3,7 +3,7 @@ for (const width of [375, 1360])
   test("plan and edit " + width, async ({ page }) => {
     await page.setViewportSize({ width, height: 850 });
     await page.goto("/?sample");
-    await page.getByText("Explore India").waitFor();
+    await page.getByText("Around the world").waitFor();
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({
       path: "test-results/home" + width + ".png",
@@ -46,3 +46,47 @@ for (const width of [375, 1360])
     await page.screenshot({ path: "test-results/login" + width + ".png" });
     await check();
   });
+test("manual destination survives saving and refreshing on a phone", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  await page.setViewportSize({ width: 375, height: 810 });
+  await page.goto("/?sample");
+  const click = (name) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await click("+ Add a place");
+  await page.getByPlaceholder("City or town name").fill("Kyoto");
+  await page.getByLabel("Country or territory").selectOption("JP");
+  await page.getByPlaceholder("35.68, 139.69").fill("35.012, 135.768");
+  await page.screenshot({ path: "test-results/pin.png", fullPage: true });
+  await click("Plan my trip");
+  await expect(page.getByText(/Asia\/Tokyo/)).toBeVisible({ timeout: 20000 });
+  await click("Save trip");
+  await expect(page.getByText("Saved to My trips.")).toBeVisible();
+  await click("My trips");
+  await click("Open");
+  await click("Refresh");
+  await expect(page.getByText("Review changes")).toBeVisible({
+    timeout: 20000,
+  });
+  await click("Apply changes");
+  await expect(page.getByText(/Asia\/Tokyo/)).toBeVisible();
+  await expect(page.getByText("Check your pin ↗")).toBeVisible();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(375);
+});
+test("search qualified city name and choose correct match", async ({
+  page,
+}) => {
+  await page.goto("/?sample");
+  await page.getByPlaceholder("Search any city worldwide").fill("Paris, Texas");
+  await page
+    .locator(".results button")
+    .filter({ hasText: "Texas" })
+    .first()
+    .click();
+  await expect(page.getByPlaceholder("Search any city worldwide")).toHaveValue(
+    "Paris, Texas, United States",
+  );
+});

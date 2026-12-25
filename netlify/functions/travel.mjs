@@ -1,8 +1,9 @@
+import { destination } from "../../server/destinations.mjs";
 import { createClient } from "@supabase/supabase-js";
 import { randomUUID, createHmac } from "node:crypto";
 import { z } from "zod";
 import { role } from "../../server/auth.mjs";
-import { resolve, plan, cities, places } from "../../server/data.mjs";
+import { discover, resolve, plan, cities, places } from "../../server/data.mjs";
 import { infer } from "../../server/ai.mjs";
 const cfg = {
   auth: {
@@ -37,7 +38,7 @@ const integer = z.number().int(),
   uuid = z.string().uuid(),
   str = z.string();
 const query = z.object({
-  city: integer,
+  city: destination,
   start: z.iso.date(),
   count: integer.min(1).max(7),
   mode: z.enum(["walk", "drive"]),
@@ -241,7 +242,24 @@ export default async function handler(req) {
           .parse(b);
         result = await infer(e, { ...b.payload, ...pref });
         status = "complete";
-        return answer(result);
+        const additions = await discover(
+          result.titles,
+          b.payload.destination,
+          b.payload.stops,
+        ).catch(() => []);
+        if (!result.order.length && !additions.length)
+          return fail(
+            "No nearby suggestions could be verified. Your plan is unchanged.",
+          );
+        return answer({
+          order: [
+            ...result.order.slice(0, 1),
+            ...additions.map((v) => v.id),
+            ...result.order.slice(1),
+          ],
+          additions,
+          pack: result.pack,
+        });
       } catch (err) {
         if (err.message === "exhausted") status = "exhausted";
         return fail("AI unavailable. We kept your standard plan.", 503);
@@ -259,7 +277,7 @@ export default async function handler(req) {
         );
       }
     }
-    const c = await resolve(integer.parse(b.city));
+    const c = await resolve(destination.parse(b.city));
     if (a === "hotels") {
       const anchor =
         b.anchor &&
@@ -278,6 +296,13 @@ export default async function handler(req) {
       p = await plan(c, q.start, q.count, q.mode, e.GEOAPIFY_KEY);
     const payload = {
       until: Date.now() + 3600000,
+      destination: {
+        name: c.name,
+        country: c.country,
+        region: c.region,
+        lat: c.lat,
+        lon: c.lon,
+      },
       days: p.dates.map((date) => ({
         date,
         rain: p.weather?.find((w) => w.date === date)?.rain,

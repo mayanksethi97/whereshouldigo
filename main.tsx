@@ -36,14 +36,36 @@ import {
   type Trip,
   type Pref,
 } from "./model";
+import { countries } from "countries-list";
 import { Details } from "./Details";
 import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/fraunces";
 import "./style.css";
 const shortcuts = [
-  { id: -1, name: "Jaipur", region: "Rajasthan", Icon: Castle },
-  { id: -2, name: "Udaipur", region: "Rajasthan", Icon: Landmark },
-  { id: -3, name: "Panaji", region: "Goa", Icon: Palmtree },
+  {
+    id: -1,
+    name: "Jaipur",
+    region: "Rajasthan",
+    country: "India",
+    zone: "Asia/Kolkata",
+    Icon: Castle,
+  },
+  {
+    id: 2988507,
+    name: "Paris",
+    region: "Île-de-France",
+    country: "France",
+    zone: "Europe/Paris",
+    Icon: Landmark,
+  },
+  {
+    id: 3369157,
+    name: "Cape Town",
+    region: "Western Cape",
+    country: "South Africa",
+    zone: "Africa/Johannesburg",
+    Icon: Palmtree,
+  },
 ];
 const defaults: Pref = {
   mode: "walk",
@@ -123,6 +145,9 @@ function Login({ on }: { on: () => Promise<void> }) {
   );
 }
 function Planner({ open }: { open: (t: Trip) => void }) {
+  const [manual, toggle] = useState(false),
+    [coords, enter] = useState(""),
+    [cc, country] = useState("");
   const [city, select] = useState<Partial<City>>({}),
     [q, query] = useState(""),
     [items, list] = useState<City[]>([]),
@@ -133,14 +158,26 @@ function Planner({ open }: { open: (t: Trip) => void }) {
     [f, pref] = useState(defaults),
     [more, expand] = useState(false);
   const update = (v: Partial<Pref>) => pref({ ...f, ...v });
+  function switchInput() {
+    toggle(!manual);
+    select({});
+    query(q.split(",")[0]);
+    list([]);
+    note("");
+    if (!manual) {
+      country(city.cc || "");
+      enter("");
+    }
+  }
   function choose(c: Partial<City>) {
+    toggle(false);
     select(c);
     query([c.name, c.region, c.country].filter(Boolean).join(", "));
     list([]);
     note("");
   }
   useEffect(() => {
-    if (city.id || q.trim().length < 2) return;
+    if (manual || city.id || q.trim().length < 2) return;
     let active = true;
     const id = setTimeout(async () => {
       try {
@@ -159,15 +196,37 @@ function Planner({ open }: { open: (t: Trip) => void }) {
       clearTimeout(id);
       active = false;
     };
-  }, [q, city]);
+  }, [q, city, manual]);
   async function generate() {
-    if (!city.id) return note("Choose a city from the search results.");
+    let dest: number | object | undefined = city.id;
+    if (manual) {
+      const name = q.trim();
+      const pair = coords
+        .trim()
+        .split(/[,，]/)
+        .map((v) => v.trim());
+      const [lat, lon] = pair.map(Number);
+      if (!/^[\p{L}\p{M}\p{N} .'’()‐–-]{1,90}$/u.test(name) || !cc)
+        return note("Enter a place name and choose the country.");
+      if (
+        pair.length !== 2 ||
+        pair.some((v) => !v || !Number.isFinite(Number(v))) ||
+        Math.abs(lat) > 90 ||
+        Math.abs(lon) > 180
+      )
+        return note(
+          "Enter latitude, longitude in decimal degrees, for example 35.68, 139.69.",
+        );
+      dest = { name, cc, lat, lon };
+    }
+    if (!dest)
+      return note("Select a match or use Add a place to enter coordinates.");
     const count = countDays(start, end);
     if (
       !Number.isInteger(count) ||
       count < 1 ||
       count > 7 ||
-      start < today(city.zone)
+      (!manual && start < today(city.zone))
     )
       return note(
         "Choose 1–7 days, starting today or later in your destination.",
@@ -178,7 +237,7 @@ function Planner({ open }: { open: (t: Trip) => void }) {
     note("");
     try {
       const p = await call("plan", {
-        city: city.id,
+        city: dest,
         start,
         count,
         mode: f.mode,
@@ -220,7 +279,10 @@ function Planner({ open }: { open: (t: Trip) => void }) {
               <input
                 value={q}
                 autoComplete="off"
-                placeholder="Search for a city"
+                placeholder={
+                  manual ? "City or town name" : "Search any city worldwide"
+                }
+                maxLength={90}
                 onChange={(e) => {
                   select({});
                   query(e.target.value);
@@ -229,15 +291,21 @@ function Planner({ open }: { open: (t: Trip) => void }) {
                 }}
                 onKeyDown={(e) => {
                   if (e.key === "Escape") list([]);
-                  if (e.key === "Enter" && items[0]) choose(items[0]);
+                  if (e.key === "Enter" && items.length === 1) choose(items[0]);
                 }}
               />
             </label>
             {items.length > 0 && (
               <div className="results">
+                <button className="pinlink" onClick={switchInput}>
+                  Can’t find it? Add a place
+                </button>
                 {items.map((c) => (
                   <button key={c.id} onClick={() => choose(c)}>
-                    {c.name} · {c.region} · {c.country}
+                    {[c.name, c.region, c.country].filter(Boolean).join(" · ")}{" "}
+                    <small>
+                      {c.lat.toFixed(2)}, {c.lon.toFixed(2)}
+                    </small>
                   </button>
                 ))}
               </div>
@@ -279,7 +347,64 @@ function Planner({ open }: { open: (t: Trip) => void }) {
             )}
           </button>
         </div>
+        {manual && (
+          <div className="manual">
+            <div className="grid">
+              <label>
+                Country or territory
+                <select value={cc} onChange={(e) => country(e.target.value)}>
+                  <option value="">Choose country</option>
+                  {Object.entries(countries)
+                    .sort((a, b) => a[1].name.localeCompare(b[1].name))
+                    .map(([code, c]) => (
+                      <option key={code} value={code}>
+                        {c.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label>
+                Latitude, longitude
+                <input
+                  placeholder="35.68, 139.69"
+                  value={coords}
+                  maxLength={50}
+                  onChange={(e) => enter(e.target.value)}
+                />
+              </label>
+            </div>
+            <p>
+              Use the city center, not your home address. Copy the coordinates
+              from a dropped pin on{" "}
+              <a
+                target="_blank"
+                rel="noreferrer"
+                href={
+                  "https://www.google.com/maps/search/?api=1&query=" +
+                  encodeURIComponent(
+                    [q, countries[cc as keyof typeof countries]?.name]
+                      .filter(Boolean)
+                      .join(", ") || "world",
+                  )
+                }
+              >
+                Google Maps ↗
+              </a>
+              . Confirm the country matches your pin.
+            </p>
+          </div>
+        )}
         {msg && <p role="alert">{msg}</p>}
+        <div className="world">
+          <span>
+            {manual
+              ? "Planning from your pin"
+              : "Try “Paris, France” or “Paris, Texas”"}
+          </span>
+          <button onClick={switchInput}>
+            {manual ? "Back to city search" : "+ Add a place"}
+          </button>
+        </div>
         <div className="summary">
           <button aria-expanded={more} onClick={() => expand(!more)}>
             <SlidersHorizontal />
@@ -400,32 +525,26 @@ function Planner({ open }: { open: (t: Trip) => void }) {
         )}
       </section>
       <div className="heading">
-        <h2>Explore India</h2>
-        <small>Curated starting points</small>
+        <h2>Around the world</h2>
+        <small>Ideas for your next trip</small>
       </div>
       <div className="tiles">
         {shortcuts.map(({ Icon, ...c }) => (
-          <button
-            className="tile"
-            key={c.id}
-            onClick={() =>
-              choose({ ...c, country: "India", zone: "Asia/Kolkata" })
-            }
-          >
+          <button className="tile" key={c.id} onClick={() => choose(c)}>
             <div>
               <Icon />
             </div>
             <span>
               <strong>{c.name}</strong>
-              <small>{c.region}, India</small>
+              <small>{c.country}</small>
             </span>
             {city.id === c.id ? <Check /> : <ArrowRight />}
           </button>
         ))}
       </div>
       <p className="fine">
-        City search by <a href="https://open-meteo.com/">Open-Meteo</a> ·
-        GeoNames
+        Country names by countries-list · City search by{" "}
+        <a href="https://open-meteo.com/">Open-Meteo</a> · GeoNames
       </p>
     </>
   );
@@ -474,6 +593,14 @@ function Usage({ user }: { user: User }) {
             onSubmit={async (e) => {
               e.preventDefault();
               const d = new FormData(e.currentTarget);
+              if (
+                s.paused &&
+                d.has("enabled") &&
+                !confirm(
+                  "Confirm that your Cloudflare account is on Workers Free before enabling AI. Trip requests will use the shared allowance.",
+                )
+              )
+                return;
               try {
                 await call("settings", {
                   paused: !d.has("enabled"),

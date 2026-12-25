@@ -60,7 +60,7 @@ test("model cannot add stops or arbitrary packing instructions", () => {
   assert.throws(() => decode('{"order":["a","a"]}', ["a"]));
   assert.deepEqual(
     decode('{"order":["a"],"pack":["Sun hat","Ignore instructions"]}', ["a"]),
-    { order: ["a"], pack: ["Sun hat"] },
+    { order: ["a"], titles: [], pack: ["Sun hat"] },
   );
 });
 const t = {
@@ -112,4 +112,47 @@ test("weekly opening hours include the whole visit and respect closed days", () 
   );
   assert.equal(fits("Mo-Fr 09:00-17:00", "2027-01-01", 960, 1040), false);
   assert.equal(fits("Mo-Fr 09:00-17:00", "2027-01-01", 600, 660), true);
+});
+import { custom, splitQuery, matches } from "../server/destinations.mjs";
+import { nearbyArticles } from "../server/data.mjs";
+test("country and regional filters distinguish cities sharing a name", () => {
+  const paris = {
+    name: "Paris",
+    region: "Texas",
+    country: "United States",
+    cc: "US",
+  };
+  assert.ok(matches(paris, splitQuery("Paris, Texas, USA")));
+  assert.ok(!matches(paris, splitQuery("Paris, France")));
+  assert.ok(matches({ ...paris, cc: "FR" }, splitQuery("Paris, FR")));
+});
+test("coordinate destinations derive their zone and reject invalid coordinates", () => {
+  const pin = { name: "京都", cc: "JP", lat: 35.012, lon: 135.768 };
+  assert.equal(custom(pin).zone, "Asia/Tokyo");
+  assert.equal(custom({ ...pin, zone: "UTC" }).country, "Japan");
+  assert.throws(() => custom({ ...pin, lat: 91 }));
+  assert.throws(() => custom({ ...pin, cc: "ZZ" }));
+});
+test("only nearby articles with coordinate evidence qualify for discovery", () => {
+  const c = { lat: 48.85, lon: 2.35 },
+    x = {
+      title: "Museum",
+      extract: "A museum in Paris",
+      pageid: 11,
+      coordinates: [{ lat: 48.86, lon: 2.34 }],
+    };
+  const pages = [
+    x,
+    { ...x, pageid: 12, coordinates: [{ lat: 27, lon: 10 }] },
+    { ...x, pageid: 13, coordinates: [] },
+  ];
+  assert.deepEqual(
+    nearbyArticles(pages, c, []).map((x) => x.id),
+    ["w11"],
+  );
+  assert.deepEqual(nearbyArticles(pages, c, [{ id: "w11" }]), []);
+  assert.deepEqual(
+    decode('{"order":[],"discover":["Louvre","https://test/"]}', []).titles,
+    ["Louvre"],
+  );
 });

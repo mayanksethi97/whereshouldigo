@@ -147,7 +147,7 @@ export function Details({
   function refresh(offset = 0) {
     return run(async () => {
       const updated = await call("plan", {
-        city: c.id,
+        city: c.id || c,
         start: shift(p.dates[0], offset),
         count: days.length,
         mode: f.mode,
@@ -158,6 +158,14 @@ export function Details({
           updated,
         ]);
       else {
+        for (const stop of p.stops)
+          if (
+            stop.discovered &&
+            !updated.stops.some(
+              (x: Place) => x.id === stop.id || x.name === stop.name,
+            )
+          )
+            updated.stops.push(stop);
         const remap = (id: string) =>
           updated.stops.find(
             (x: Place) => x.name === p.stops.find((y) => y.id === id)?.name,
@@ -185,9 +193,21 @@ export function Details({
   }
   function suggest(i: number) {
     return run(async () => {
+      const usage = await call("usage");
+      if (usage.s.paused)
+        throw Error(
+          "AI is paused. The owner can enable personalization in AI usage.",
+        );
+      if (
+        usage.total >= usage.s.max_calls ||
+        usage.spent + 138 > usage.s.max_neurons
+      )
+        throw Error(
+          "Shared daily AI limit reached. Your standard plan is available.",
+        );
       if (
         !confirm(
-          "Share selected places, weather, party size and preferences with Workers AI? One call reserves 138 neurons.",
+          "Share your destination, coordinates, stops, weather and preferences with Workers AI? One call reserves 138 neurons. New suggestions are checked against nearby Wikipedia locations.",
         )
       )
         return;
@@ -198,8 +218,12 @@ export function Details({
         day: i,
         job: crypto.randomUUID(),
       });
+      const additions: Place[] = result.additions.filter(
+        (v: Place) => !p.stops.some((x) => x.id === v.id || x.name === v.name),
+      );
       preview({
         ...t,
+        p: { ...p, stops: [...p.stops, ...additions] },
         order:
           i === -1 ? { "-1": result.order } : { ...t.order, [i]: result.order },
         pack: result.pack,
@@ -240,6 +264,14 @@ export function Details({
         </div>
       </div>
       <p>
+        {c.id === 0 && (
+          <>
+            <a target="_blank" rel="noreferrer" href={map(c.lat + "," + c.lon)}>
+              Check your pin ↗
+            </a>{" "}
+            ·{" "}
+          </>
+        )}
         {c.country} · {date(p.dates[0])} – {date(p.dates.at(-1)!)}{" "}
         {p.dates[0].slice(0, 4)} · {c.zone}
       </p>
@@ -273,6 +305,24 @@ export function Details({
       {proposal && (
         <section className="panel">
           <h3>Review changes</h3>
+          {proposal.p.stops
+            .filter(
+              (v) =>
+                !p.stops.some((x) => x.id === v.id) && /^w[0-9]+$/.test(v.id),
+            )
+            .map((v) => (
+              <p key={v.id}>
+                Nearby suggestion ·{" "}
+                <a
+                  href={"https://en.wikipedia.org/?curid=" + v.id.slice(1)}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {v.name} ↗
+                </a>{" "}
+                · Check hours and access.
+              </p>
+            ))}
           <p>
             {verdict(proposal.p)} · {proposal.pack.join(", ")}
           </p>
@@ -602,7 +652,7 @@ export function Details({
                   run(async () =>
                     found(
                       await call("hotels", {
-                        city: c.id,
+                        city: c.id || c,
                         anchor: near,
                         wide: k === 8,
                       }),

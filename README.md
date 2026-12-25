@@ -18,6 +18,14 @@ Private city-break planner for 1–7 days. React, TypeScript and Vite on Netlify
 - [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/) lists 10,000 neurons/day on Free. Stay on Workers Free. The site reserves 138 estimated neurons per attempted call, with a fixed model in server/ai.mjs and 2,000 max output tokens. The daily shared limits are 20 calls and 3,000 reserved neurons. Each guest is capped at three daily calls, all guests together at ten and 1,500 neurons. Limits reset at midnight UTC. Reservations are estimates. Provider billing settings govern charges, including usage outside this site.
 - Only compact stop names and locations, weather, dates, group size and preferences go to AI. It suggests a priority order and packing items. Server checks allowed IDs and the scheduler checks fit. Saved AI payloads expire after one hour. Refresh conditions before retrying. Never rely on AI for emergency decisions.
 
+## Worldwide destinations
+
+Search by name or qualify with a region or country, for example Paris, Texas or Paris, France. Where the directory has no match, an exact Wikipedia redirect can supply an alternate spelling for a second lookup. Choose a result to confirm. The three homepage shortcuts are examples.
+
+For places outside the index, choose Add a place. Enter a city name, country and decimal latitude, longitude of the city center. The server uses tz-lookup to estimate the time zone and checks coordinates. The country is user-selected. Verify the pin and time zone, especially near borders. Avoid private addresses. Save the trip to reuse a custom destination. Coverage varies, especially in smaller towns.
+
+When enabled, personalization passes the destination and coordinates along with the compact trip data to Workers AI. The same inference can suggest up to eight additional attraction titles. The server only considers matching nearby Wikipedia pages with location and descriptive evidence within 25 km. A proximity match cannot guarantee an attraction is open or accessible. Review the links and proposed changes before applying. Ordinary destination lookup uses no AI.
+
 ## Data and coverage
 
 Open-Meteo and GeoNames supply city search and date-limited forecasts. The free hosted weather service is restricted to noncommercial use. Jaipur, Udaipur and Panaji include manually selected stops. Other cities can use nearby Wikipedia suggestions. These are leads and may include inaccessible sites. Verify all opening hours, especially exceptions. Standard weekly hours are filtered when recognized. Anchor times, visit durations and unsupported transfers are estimates.

@@ -18,6 +18,7 @@ export type Place = {
   hours?: string;
   address?: string;
   step?: boolean;
+  discovered?: boolean;
 };
 export type Weather = {
   date: string;

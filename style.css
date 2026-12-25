@@ -734,3 +734,52 @@ summary {
 details p {
   margin-top: 12px;
 }
+.world {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 8px;
+}
+.world button {
+  color: var(--teal);
+  flex: none;
+}
+.world + .summary {
+  margin-top: 6px;
+}
+.manual {
+  font-size: 14px;
+  color: var(--muted);
+}
+.results button {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.results small {
+  display: block;
+  font-size: 12px;
+}
+.heading h1 {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+@media (max-width: 760px) {
+  .world {
+    font-size: 12px;
+  }
+  .world button {
+    font-size: 13px;
+  }
+  .manual .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.results .pinlink {
+  position: sticky;
+  top: 0;
+  color: var(--teal);
+  background: #eff7f3;
+}

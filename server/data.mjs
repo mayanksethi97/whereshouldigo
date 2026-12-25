@@ -1,3 +1,4 @@
+import { custom, splitQuery, matches } from "./destinations.mjs";
 import { XMLParser } from "fast-xml-parser";
 import { DateTime } from "luxon";
 import { pilots, curated, distance } from "./places.mjs";
@@ -24,25 +25,51 @@ function city(x) {
   };
 }
 export async function cities(q) {
-  const list = await get(geo + "search", { name: q, count: 12 })
-    .then((d) =>
-      (d.results || [])
-        .filter(
-          (x) => x.timezone && x.country && x.feature_code?.startsWith("PPL"),
-        )
-        .map(city),
+  const parts = splitQuery(q);
+  if (!parts.name) return [];
+  const find = (name) =>
+    get(geo + "search", {
+      name,
+      count: 60,
+      ...(parts.cc ? { countryCode: parts.cc } : {}),
+    })
+      .then((d) =>
+        (d.results || [])
+          .filter(
+            (x) =>
+              x.timezone &&
+              x.country &&
+              x.country_code &&
+              /^(PPL|ADM|LCTY|ISL)/.test(x.feature_code),
+          )
+          .map(city)
+          .filter((x) => matches(x, parts)),
+      )
+      .catch(() => null);
+  let list = await find(parts.name);
+  if (!list?.length && !parts.name.includes("|")) {
+    const alt = await articlesFor([parts.name]).catch(() => []);
+    if (
+      alt.length === 1 &&
+      alt[0].title.toLowerCase() !== parts.name.toLowerCase()
     )
-    .catch(() => null);
-  const hits = pilots.filter((x) =>
-    x.name.toLowerCase().startsWith(q.toLowerCase()),
+      list = await find(alt[0].title);
+  }
+  const hits = pilots.filter(
+    (x) =>
+      x.name.toLowerCase().startsWith(parts.name.toLowerCase()) &&
+      matches(x, parts),
   );
   if (!list && !hits.length) throw Error("Lookup unavailable");
   return [
     ...hits,
-    ...(list || []).filter((x) => !hits.some((y) => distance(x, y) < 5)),
-  ].slice(0, 8);
+    ...(list || []).filter(
+      (x) => !hits.some((y) => y.name === x.name && distance(x, y) < 5),
+    ),
+  ];
 }
 export async function resolve(id) {
+  if (typeof id === "object") return custom(id);
   const p = pilots.find((x) => x.id === id);
   if (p) return p;
   const c = city(await get(geo + "get", { id }));
@@ -206,7 +233,10 @@ export async function plan(c, start, count, mode, key) {
       hazards(c).catch(() => null),
       news(c).catch(() => null),
       places(c, key)
-        .catch(() => curated(c))
+        .then((p) => (p.length || !key ? p : wiki(c)))
+        .catch(() =>
+          key && !curated(c).length ? wiki(c).catch(() => []) : curated(c),
+        )
         .then(async (p) => [p, await matrix(p, key, mode).catch(() => null)]),
     ],
   );
@@ -299,4 +329,88 @@ export async function wiki(c) {
       )
     );
   });
+}
+async function articlesFor(titles, details = false) {
+  const data = await get(
+    "https://en.wikipedia.org/w/api.php",
+    {
+      action: "query",
+      format: "json",
+      titles: titles.join("|"),
+      redirects: 1,
+      ...(details
+        ? {
+            prop: "coordinates|extracts|description",
+            exintro: 1,
+            explaintext: 1,
+            exchars: 420,
+            exlimit: 8,
+          }
+        : {}),
+    },
+    false,
+    {
+      headers: {
+        "User-Agent":
+          "WhereShouldIGo/1.0 (https://github.com/mayanksethi97/whereshouldigo)",
+      },
+    },
+  );
+  return Object.values(data.query.pages).filter(
+    (x) => x.ns === 0 && x.pageid > 0,
+  );
+}
+export function nearbyArticles(pages, c, existing) {
+  const results = [];
+  for (const page of pages) {
+    const pin = page.coordinates?.[0];
+    if (
+      !pin ||
+      !page.extract ||
+      !Number.isFinite(pin.lat) ||
+      !Number.isFinite(pin.lon) ||
+      distance(c, pin) > 25
+    )
+      continue;
+    const text = (page.description || "") + " " + page.extract;
+    if (
+      /\b(former|defunct|demolished|abandoned|permanently closed|battle|massacre|disambiguation|destroyed)\b/i.test(
+        text,
+      ) ||
+      !/(museum|monument|park|garden|castle|tower|cathedral|church|temple|shrine|gallery|mosque|theatre|market|palace|bridge|fortress|historic|landmark|archaeological|tourist|attraction|beach|waterfall|plaza|public square|aquarium|zoo)/i.test(
+        text,
+      )
+    )
+      continue;
+    const id = "w" + page.pageid;
+    if (
+      [...existing, ...results].some(
+        (x) =>
+          x.id === id ||
+          x.name.toLowerCase() === page.title.toLowerCase() ||
+          distance(x, pin) < 0.07,
+      )
+    )
+      continue;
+    const type = /museum|gallery|aquarium/i.test(text)
+      ? "Museums"
+      : /park|waterfall|garden|zoo|beach/i.test(text)
+        ? "Nature"
+        : /market/i.test(text)
+          ? "Markets"
+          : "Heritage";
+    results.push({
+      id,
+      name: page.title,
+      lat: pin.lat,
+      lon: pin.lon,
+      type,
+      discovered: true,
+    });
+  }
+  return results;
+}
+export async function discover(titles, c, existing) {
+  if (!titles.length || !c) return [];
+  return nearbyArticles(await articlesFor(titles, true), c, existing);
 }
