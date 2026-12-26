@@ -213,3 +213,63 @@ test("Manali in Himachal yields a three-day route, other Manalis stay separate",
     9,
   );
 });
+import { villageStops, villageStays, shoja } from "../server/local.mjs";
+import { estimate, describe } from "../model.ts";
+import { validBudget } from "../server/ai.mjs";
+test("Shoja district resolves differently, with distinct stays and safe scheduling constraints", () => {
+  const c = {
+    name: "Shoja",
+    cc: "IN",
+    lat: 31.55895,
+    lon: 77.37532,
+    district: "Kullu",
+  };
+  assert.ok(shoja(c));
+  assert.ok(!shoja({ ...c, lat: 31.2981, lon: 77.03554, district: "Mandi" }));
+  assert.ok(matches(c, splitQuery("Shoja, Kullu")));
+  const p = {
+    c,
+    dates: ["2026-12-29", "2026-12-30", "2026-12-31"],
+    stops: villageStops("drive"),
+    localStays: villageStays,
+    weather: [{ date: "2026-12-29", snow: 0.7, code: 85, rain: 68, hours: [] }],
+  };
+  const trip = {
+    p,
+    order: {},
+    pins: {},
+    omit: [],
+    currency: "INR",
+    costs: {},
+    f: {
+      mode: "drive",
+      pace: "Standard",
+      party: 2,
+      arrival: "09:00",
+      departure: "18:00",
+      interests: [],
+    },
+  };
+  const days = schedule(trip);
+  assert.equal(describe(p.weather[0]), "Snow");
+  assert.ok(!days[0].stops.some((s) => s.place.walk));
+  assert.ok(
+    days.every(
+      (d) =>
+        d.stops.length && new Set(d.stops.map((s) => s.place.area)).size === 1,
+    ),
+  );
+  assert.ok(
+    villageStays.length >= 3 &&
+      villageStays.every((s) => s.source.startsWith("https://")),
+  );
+  assert.ok(villageStops("walk").every((v) => v.area === "Shoja"));
+  assert.ok(estimate(trip).total > 0);
+  assert.ok(validBudget([2000, 700, 300, 0], "INR"));
+  assert.ok(!validBudget([0, 0, 0, 0], "INR"));
+  assert.equal(estimate({ ...trip, currency: "CAD" }).total, null);
+  assert.equal(
+    estimate({ ...trip, budget: [2000, 700, 300, 0] }).total,
+    (4000 + 4200 + 900) * 1.1,
+  );
+});

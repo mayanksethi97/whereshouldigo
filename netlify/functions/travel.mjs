@@ -230,6 +230,7 @@ export default async function handler(req) {
       try {
         const pref = z
           .object({
+            mode: z.enum(["walk", "drive"]).default("walk"),
             pace: z.enum(["Relaxed", "Standard", "Busy"]),
             interests: z
               .array(
@@ -265,6 +266,7 @@ export default async function handler(req) {
     if (a === "hotels") {
       const anchor =
         b.anchor &&
+        !String(b.anchor).startsWith("shoja") &&
         (await places(c, e.GEOAPIFY_KEY)).find((x) => x.id === b.anchor);
       return answer({
         hotels: await places(

@@ -4,6 +4,9 @@ export type City = {
   name: string;
   country: string;
   region: string;
+  district?: string;
+  subdistrict?: string;
+  elevation?: number;
   zone: string;
   lat: number;
   lon: number;
@@ -19,10 +22,19 @@ export type Place = {
   address?: string;
   step?: boolean;
   discovered?: boolean;
+  area?: string;
+  duration?: number;
+  note?: string;
+  source?: string;
+  walk?: boolean;
 };
 export type Weather = {
   date: string;
   low: number;
+  elevation?: number;
+  precip?: number;
+  snow?: number;
+  code?: number;
   high: number;
   rain: number;
   wind: number;
@@ -32,6 +44,7 @@ export type Plan = {
   c: City;
   dates: string[];
   stops: Place[];
+  localStays?: Place[];
   times: (number | null)[][] | null;
   weather: Weather[] | null;
   advice: null | {
@@ -70,6 +83,9 @@ export type Trip = {
   checked: string[];
   costs: Record<string, string>;
   currency: string;
+  budget?: number[];
+  usage?: { prompt_tokens: number; completion_tokens: number };
+  aiNotice?: string;
 };
 export const date = (d: string) => DateTime.fromISO(d).toFormat("ccc, d LLL");
 export const shift = (d: string, n: number) =>
@@ -108,6 +124,25 @@ export function verdict(p: Plan) {
 export function schedule(t: Trip) {
   const { p, f } = t,
     seen = new Set(t.omit);
+  const village = !!p.localStays;
+  const disruptive = (w?: Weather) =>
+    (w?.snow ?? 0) > 0 || (w?.rain ?? 0) >= 70 || (w?.code ?? 0) >= 95;
+  const risk = (date: string) => {
+    const w = p.weather?.find((x) => x.date === date);
+    return w ? (w.snow || 0) * 100 + (w.rain ?? 50) : 80;
+  };
+  const excursion =
+    village && f.mode === "drive" && p.dates.length > 1
+      ? p.dates
+          .map((d, i) => ({
+            i,
+            score: risk(d) + (i === 0 || i === p.dates.length - 1 ? 10 : 0),
+          }))
+          .filter(
+            (x) => !disruptive(p.weather?.find((w) => w.date === p.dates[x.i])),
+          )
+          .sort((a, b) => a.score - b.score)[0]?.i
+      : undefined;
   return p.dates.map((d, i) => {
     const weather = p.weather?.find((x) => x.date === d);
     const stops: {
@@ -122,12 +157,35 @@ export function schedule(t: Trip) {
     let now = i === 0 ? Math.max(540, minutes(f.arrival)) : 540,
       lunch = false;
     const priority = t.order[i] || t.order[-1] || [];
-    const target = f.pace === "Relaxed" ? 2 : f.pace === "Busy" ? 5 : 3;
+    const localDay = village && excursion !== i;
+    const remaining = p.stops.filter(
+      (x) => !seen.has(x.id) && (!village || x.area === "Shoja"),
+    ).length;
+    const localDays =
+      p.dates.length - i - (excursion !== undefined && excursion > i ? 1 : 0);
+    const limit = f.pace === "Relaxed" ? 2 : f.pace === "Busy" ? 5 : 3;
+    const target = Math.min(
+      limit,
+      Math.max(
+        Object.values(t.pins).filter((d) => d === i).length,
+        localDay
+          ? Math.ceil(remaining / localDays)
+          : village
+            ? 2
+            : Math.ceil(remaining / (p.dates.length - i)),
+      ),
+    );
     for (let j = 0; j < target; j++) {
       const last = stops.at(-1)?.place;
       const options = p.stops
         .flatMap((v, k) => {
           if (
+            (village && (v.area === "Jibhi") !== (excursion === i)) ||
+            (v.walk && disruptive(weather)) ||
+            (village &&
+              v.type === "Food" &&
+              stops.some((x) => x.place.type === "Food") &&
+              t.pins[v.id] !== i) ||
             seen.has(v.id) ||
             (f.step && !v.step) ||
             (v.id in t.pins && t.pins[v.id] !== i)
@@ -135,15 +193,23 @@ export function schedule(t: Trip) {
             return [];
           const dist = last ? km(last, v) : 0,
             travel = last ? (p.times?.[p.stops.indexOf(last)]?.[k] ?? null) : 0;
-          const move =
-            travel ?? Math.ceil(dist * (f.mode === "walk" ? 18 : 5) + 10);
+          const move = village
+            ? last
+              ? localDay
+                ? 15
+                : 30
+              : localDay
+                ? 0
+                : 50
+            : (travel ?? Math.ceil(dist * (f.mode === "walk" ? 18 : 5) + 10));
           const duration =
-            v.type === "Museums" ? 90 : v.type === "Nature" ? 45 : 60;
+            v.duration ??
+            (v.type === "Museums" ? 90 : v.type === "Nature" ? 45 : 60);
           let start = now + move;
           const eat = !lunch && now < 840 && start + duration > 780;
           if (eat) start = Math.max(780, start) + 60;
           if (
-            start + duration > end ||
+            start + duration + (v.area === "Jibhi" ? 50 : 0) > end ||
             !fits(v.hours, d, start, start + duration)
           )
             return [];
@@ -158,6 +224,7 @@ export function schedule(t: Trip) {
                 ? 5000 - index * 100
                 : 8 - index * 0.22
               : 0) +
+            (v.walk && (rain || start >= 840) ? -10 : 0) +
             (f.interests.includes(v.type) ? 3 : 0) +
             ((rain || f.indoor) && v.type === "Museums" ? 4 : 0) -
             (last?.type === v.type ? 1 : 0) -
@@ -185,7 +252,14 @@ export function schedule(t: Trip) {
     const conflicts = p.stops.filter(
       (v) => t.pins[v.id] === i && !stops.some((s) => s.place.id === v.id),
     );
-    return { d, weather, stops, conflicts, lunch };
+    return {
+      d,
+      weather,
+      stops,
+      conflicts,
+      lunch,
+      disruptive: disruptive(weather),
+    };
   });
 }
 
@@ -219,4 +293,72 @@ export function fits(
     if (start >= open && end <= close) fits = true;
   }
   return fits;
+}
+
+export const categories = [
+  "Lodging / night",
+  "Meals / person / day",
+  "Transport total",
+  "Admission total",
+  "Contingency",
+];
+export function estimate(t: Trip) {
+  const nights = t.p.dates.length - 1,
+    group = t.f.party,
+    rooms = Math.ceil(group / 2),
+    days = nights + 1;
+  const india = t.p.c.cc === "IN",
+    village = !!t.p.localStays;
+  const unit =
+    t.currency === (india ? "INR" : "USD")
+      ? (t.budget ??
+        (india
+          ? [village ? 2200 : 2500, 800, t.f.mode === "walk" ? 150 : 1600, 150]
+          : [90, 35, t.f.mode === "walk" ? 6 : 38, 12]))
+      : null;
+  const suggestions = unit
+    ? [
+        rooms * unit[0],
+        unit[1],
+        days * Math.ceil(group / 4) * unit[2],
+        days * group * unit[3],
+      ]
+    : [];
+  const values = categories.map((k, i) =>
+    t.costs[k] !== undefined ? t.costs[k] : (suggestions[i]?.toString() ?? ""),
+  );
+  const subtotal = values
+    .slice(0, 4)
+    .reduce((v, k, i) => v + Number(k) * [nights, days * group, 1, 1][i], 0);
+  if (unit && t.costs[categories[4]] === undefined)
+    values[4] = String(Math.ceil(subtotal * 0.1));
+  return {
+    rooms,
+    values,
+    estimated: !!unit,
+    total: values.some((v, i) => v !== "" && (i !== 0 || nights > 0))
+      ? subtotal + Number(values[4])
+      : null,
+  };
+}
+export function describe(w: Weather) {
+  const n = w.code ?? -1;
+  return n === 0
+    ? "Clear"
+    : n >= 1 && n <= 3
+      ? "Cloud cover"
+      : n === 45 || n === 48
+        ? "Fog"
+        : n >= 95
+          ? "Thunderstorms"
+          : (n >= 71 && n <= 77) || n === 85 || n === 86
+            ? "Snow"
+            : n >= 51 && n <= 57
+              ? "Drizzle"
+              : n >= 61 && n <= 82
+                ? "Rain"
+                : "";
+}
+export function placeName(c: Partial<City>) {
+  return [c.name, c.district, c.region, c.country].filter(Boolean).join(", ");
 }

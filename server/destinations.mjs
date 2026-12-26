@@ -25,7 +25,7 @@ export function matches(row, { cc, terms }) {
   return (
     (!cc || row.cc === cc) &&
     terms.every((t) =>
-      [row.region, row.country, row.cc]
+      [row.region, row.district, row.subdistrict, row.country, row.cc]
         .filter(Boolean)
         .some((x) => norm(x).includes(t)),
     )

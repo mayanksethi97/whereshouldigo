@@ -1,3 +1,10 @@
+import {
+  shoja,
+  villageStops,
+  villageStays,
+  mapped,
+  combine,
+} from "./local.mjs";
 import { custom, splitQuery, matches } from "./destinations.mjs";
 import { XMLParser } from "fast-xml-parser";
 import { DateTime } from "luxon";
@@ -16,6 +23,9 @@ function city(x) {
   return {
     name: x.name,
     region: x.admin1 || "",
+    district: x.admin2,
+    subdistrict: x.admin3,
+    elevation: x.elevation,
     country: x.country,
     cc: x.country_code,
     zone: x.timezone,
@@ -27,6 +37,7 @@ function city(x) {
 export async function cities(q) {
   const parts = splitQuery(q);
   if (!parts.name) return [];
+  if (/^(sojha|shojha)$/i.test(parts.name)) parts.name = "Shoja";
   const find = (name) =>
     get(geo + "search", {
       name,
@@ -66,7 +77,7 @@ export async function cities(q) {
     ...(list || []).filter(
       (x) => !hits.some((y) => y.name === x.name && distance(x, y) < 5),
     ),
-  ];
+  ].sort((a, b) => Number(shoja(b)) - Number(shoja(a)));
 }
 export async function resolve(id) {
   if (typeof id === "object") return custom(id);
@@ -77,11 +88,30 @@ export async function resolve(id) {
   return c;
 }
 export async function places(c, key, stay = false, radius = 3000) {
+  if (stay) {
+    const fixed = shoja(c) ? villageStays : [];
+    const live = await (key
+      ? provider(c, key, true, radius).catch(() => null)
+      : null);
+    const more = live?.length
+      ? live
+      : await mapped(c, true, radius).catch(() => null);
+    return !more && !fixed.length ? null : combine(fixed, more || []);
+  }
+  const base = await provider(c, key).catch(() => curated(c));
+  if (base.length >= 6) return base;
+  const [extra, w] = await Promise.all([
+    mapped(c, false, 4000).catch(() => []),
+    key ? wiki(c).catch(() => []) : [],
+  ]);
+  return combine(base, [...extra, ...w]);
+}
+async function provider(c, key, stay = false, radius = 3000) {
   const base = stay ? [] : curated(c);
   if (!key) return stay ? null : base.length ? base : wiki(c);
   const d = await get("https://api.geoapify.com/v2/places", {
     categories: stay
-      ? "accommodation.hotel"
+      ? "accommodation"
       : "tourism.attraction,tourism.sights,entertainment.museum,leisure.park",
     filter: ["circle:" + c.lon, c.lat, stay ? radius : 9000].join(","),
     bias: "proximity:" + c.lon + "," + c.lat,
@@ -131,26 +161,38 @@ async function matrix(ps, key, mode) {
     row.map((x) => (x?.time != null ? Math.ceil(x.time / 60) : null)),
   );
 }
-async function forecast(c) {
+export async function forecast(c) {
   const w = await get("https://api.open-meteo.com/v1/forecast", {
     latitude: c.lat,
     longitude: c.lon,
     timezone: c.zone,
+    ...(Number.isFinite(c.elevation) ? { elevation: c.elevation } : {}),
     forecast_days: 16,
     daily:
-      "temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max",
+      "temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,precipitation_sum,snowfall_sum,weather_code",
     hourly: "precipitation_probability",
   });
-  return w.daily.time.map((date, i) => ({
-    date,
-    high: w.daily.temperature_2m_max[i],
-    low: w.daily.temperature_2m_min[i],
-    rain: w.daily.precipitation_probability_max[i],
-    wind: w.daily.wind_speed_10m_max[i],
-    hours: w.hourly.time.flatMap((t, j) =>
-      t.startsWith(date) ? [w.hourly.precipitation_probability[j]] : [],
-    ),
-  }));
+  return w.daily.time.flatMap((date, i) =>
+    Number.isFinite(w.daily.temperature_2m_min[i]) &&
+    Number.isFinite(w.daily.temperature_2m_max[i])
+      ? [
+          {
+            elevation: w.elevation,
+            precip: w.daily.precipitation_sum[i],
+            snow: w.daily.snowfall_sum[i],
+            code: w.daily.weather_code[i],
+            date,
+            high: w.daily.temperature_2m_max[i],
+            low: w.daily.temperature_2m_min[i],
+            rain: w.daily.precipitation_probability_max[i],
+            wind: w.daily.wind_speed_10m_max[i],
+            hours: w.hourly.time.flatMap((t, j) =>
+              t.startsWith(date) ? [w.hourly.precipitation_probability[j]] : [],
+            ),
+          },
+        ]
+      : [],
+  );
 }
 async function advisory(c) {
   const d = await get(
@@ -239,8 +281,7 @@ export async function plan(c, start, count, mode, key) {
       advisory(c).catch(() => null),
       hazards(c).catch(() => null),
       news(c).catch(() => null),
-      places(c, key)
-        .then((p) => (p.length || !key ? p : wiki(c)))
+      (shoja(c) ? Promise.resolve(villageStops(mode)) : places(c, key))
         .catch(() =>
           key && !curated(c).length ? wiki(c).catch(() => []) : curated(c),
         )
@@ -252,7 +293,10 @@ export async function plan(c, start, count, mode, key) {
               )
             : p,
         )
-        .then(async (p) => [p, await matrix(p, key, mode).catch(() => null)]),
+        .then(async (p) => [
+          p,
+          shoja(c) ? null : await matrix(p, key, mode).catch(() => null),
+        ]),
     ],
   );
   return {
@@ -265,6 +309,7 @@ export async function plan(c, start, count, mode, key) {
     alerts,
     articles,
     stops,
+    localStays: shoja(c) ? villageStays : undefined,
     times,
     checked: new Date().toISOString(),
   };
@@ -427,6 +472,11 @@ export function nearbyArticles(pages, c, existing) {
   return results;
 }
 export async function discover(titles, c, existing) {
-  if (!titles.length || !c) return [];
+  if (
+    !titles.length ||
+    !c ||
+    shoja({ ...c, cc: c.country === "India" ? "IN" : c.cc })
+  )
+    return [];
   return nearbyArticles(await articlesFor(titles, true), c, existing);
 }

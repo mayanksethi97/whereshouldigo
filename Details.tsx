@@ -16,6 +16,10 @@ import {
 import { DateTime } from "luxon";
 import {
   date,
+  estimate,
+  describe,
+  placeName,
+  categories,
   label,
   schedule,
   shift,
@@ -34,13 +38,6 @@ const tabs = [
   "Packing",
   "Compare",
   "Local help",
-];
-const categories = [
-  "Lodging / night",
-  "Meals / person / day",
-  "Transport total",
-  "Admission total",
-  "Contingency",
 ];
 const map = (q: string) =>
   "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(q);
@@ -94,10 +91,13 @@ export function Details({
     c = p.c,
     a = p.advice,
     days = schedule(t);
-  const [meter, metered] = useState<{
-    prompt_tokens: number;
-    completion_tokens: number;
-  }>();
+  const [meter, metered] = useState<
+    | {
+        prompt_tokens: number;
+        completion_tokens: number;
+      }
+    | undefined
+  >(t.usage);
   const [tab, show] = useState(tabs[0]),
     [day, select] = useState(0),
     [msg, note] = useState(""),
@@ -110,12 +110,15 @@ export function Details({
   const current = days[day],
     ids = current.stops.map((s) => s.place.id),
     used = days.flatMap((d) => d.stops.map((s) => s.place.id));
-  const total = categories.reduce(
-    (v, k, i) =>
-      v +
-      (+t.costs[k] || 0) * [days.length - 1, days.length * f.party, 1, 1, 1][i],
-    0,
-  );
+  const { total, values, estimated, rooms } = estimate(t);
+  const shownHotels = hotels?.hotels ?? p.localStays ?? [];
+  const level = p.weather?.[0]?.elevation ?? c.elevation;
+  const getHotels = (k: number) =>
+    run(async () =>
+      found(
+        await call("hotels", { city: c.id || c, anchor: near, wide: k === 8 }),
+      ),
+    );
   const things = Array.from(
     new Set([
       "Water bottle",
@@ -228,6 +231,9 @@ export function Details({
       );
       preview({
         ...t,
+        usage: result.usage,
+        aiNotice: "AI-assisted itinerary",
+        budget: i === -1 ? (result.budget ?? t.budget) : t.budget,
         p: { ...p, stops: [...p.stops, ...additions] },
         order:
           i === -1 ? { "-1": result.order } : { ...t.order, [i]: result.order },
@@ -277,9 +283,35 @@ export function Details({
             ·{" "}
           </>
         )}
-        {c.country} · {date(p.dates[0])} – {date(p.dates.at(-1)!)}{" "}
-        {p.dates[0].slice(0, 4)} · {c.zone}
+        {[c.subdistrict, c.district, c.region, c.country]
+          .filter(Boolean)
+          .join(" · ")}{" "}
+        · {date(p.dates[0])} – {date(p.dates.at(-1)!)} {p.dates[0].slice(0, 4)}{" "}
+        · {c.zone}
       </p>
+      <div className="tripstats">
+        <button onClick={() => show("Conditions")}>
+          <CloudSun />
+          {level != null ? level + " m · " : ""}Forecast
+        </button>
+        <button
+          onClick={() => {
+            show("Stays");
+            if (!hotels && !p.localStays && !busy) getHotels(3);
+          }}
+        >
+          {shownHotels.length || "Find"} stays
+        </button>
+        <button onClick={() => show("Budget")}>
+          {total === null
+            ? "Add a budget"
+            : t.currency +
+              " " +
+              Math.round(total).toLocaleString() +
+              " estimate"}
+        </button>
+      </div>
+      {t.aiNotice && <p>{t.aiNotice}</p>}
       <section className="notice">
         <h3>{verdict(p)}</h3>
         <p>
@@ -361,6 +393,8 @@ export function Details({
             onClick={() => {
               show(v);
               note("");
+              if (v === "Stays" && !hotels && !p.localStays && !busy)
+                getHotels(3);
             }}
           >
             {v}
@@ -391,10 +425,37 @@ export function Details({
                     current.weather.high +
                     "°C · " +
                     (current.weather.rain ?? "—") +
-                    "% rain"
+                    "% precip. · " +
+                    describe(current.weather)
                   : "Forecast unavailable"}
               </span>
             </div>
+            {p.localStays && (
+              <div className="village">
+                <strong>
+                  {current.stops.some((s) => s.place.area === "Jibhi")
+                    ? "Jibhi excursion · reserve 50 min each way by road"
+                    : "Shoja village · walk at an easy pace"}
+                </strong>
+                <p>
+                  {current.disruptive
+                    ? "Snow, storms or high precipitation forecast. Exposed walks are held back. Confirm access before going outside. "
+                    : "Check path conditions locally. "}
+                  {f.mode === "walk"
+                    ? "Choose Driving in trip preferences for a Jibhi outing. "
+                    : ""}
+                  Jalori Pass and the Serolsar Lake trek need a separate access
+                  and trail check.{" "}
+                  <a
+                    href="https://www.thehosteller.com/blogs/shoja-for-solo-travellers/"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Local guide ↗
+                  </a>
+                </p>
+              </div>
+            )}
             {p.stops.some((x) => x.id.startsWith("w")) && (
               <p>
                 Nearby suggestions from Wikipedia. Verify visitor access and
@@ -420,6 +481,19 @@ export function Details({
                 Conflict · Unpin {v.name}
               </button>
             ))}
+            {p.localStays && current.disruptive && (
+              <p>
+                <strong>Indoor backup</strong> · If conditions prevent going
+                out,{" "}
+                {
+                  [
+                    "ask your stay about a local lunch and keep the afternoon flexible.",
+                    "plan a slow breakfast and a reading or games break at your stay.",
+                    "confirm your onward transport and keep a buffer for road delays.",
+                  ][day % 3]
+                }
+              </p>
+            )}
             {!current.stops.length && (
               <p>
                 Free time.{" "}
@@ -435,20 +509,43 @@ export function Details({
               <article key={v.id}>
                 {i > 0 && (
                   <small>
-                    {travel === null
-                      ? "Provisional transfer · route unavailable"
-                      : travel + " min transfer"}
+                    {v.area
+                      ? v.area === "Jibhi"
+                        ? "30 min transfer allowance"
+                        : "15 min transfer allowance"
+                      : travel === null
+                        ? "Provisional transfer · route unavailable"
+                        : travel + " min transfer"}
                   </small>
                 )}
                 <strong>
                   {label(start)} – {label(end)}
                 </strong>
                 <h3>
-                  <a href={map(v.name + " " + c.name)}>
+                  <a
+                    href={map(
+                      v.name +
+                        " " +
+                        (v.area || c.name) +
+                        " " +
+                        (c.district || "") +
+                        " " +
+                        c.country,
+                    )}
+                  >
                     {v.name} <ExternalLink />
                   </a>
                 </h3>
                 <p>
+                  {v.note && (
+                    <>
+                      {v.note}{" "}
+                      <a href={v.source} target="_blank" rel="noreferrer">
+                        Source ↗
+                      </a>
+                      <br />
+                    </>
+                  )}
                   {v.type} · {v.hours || "Check hours"}{" "}
                   {/^w[0-9]+$/.test(v.id) && (
                     <a
@@ -457,8 +554,8 @@ export function Details({
                       Wikipedia ↗
                     </a>
                   )}{" "}
-                  {rain && v.type !== "Museums"
-                    ? "· Rain likely. Consider an indoor swap."
+                  {rain && v.type !== "Museums" && v.type !== "Food"
+                    ? "· Precipitation likely. Consider an indoor swap."
                     : ""}
                 </p>
                 <details>
@@ -469,7 +566,7 @@ export function Details({
                       ? "Matches your interests. "
                       : ""}
                     {rain && v.type === "Museums"
-                      ? "Indoor option during likely rain. "
+                      ? "Indoor option during likely precipitation. "
                       : ""}
                     {i
                       ? "Fits after the previous visit including a transfer buffer."
@@ -570,6 +667,19 @@ export function Details({
       {tab === "Conditions" && (
         <section className="panel">
           <h2>Forecast</h2>
+          <p>
+            <a href={map(c.lat + "," + c.lon)} target="_blank" rel="noreferrer">
+              {placeName(c)} · {c.lat.toFixed(4)}, {c.lon.toFixed(4)} ↗
+            </a>{" "}
+            {level != null ? "· " + level + " m" : ""}
+          </p>
+          <p>
+            Open-Meteo model forecast · {c.zone} · retrieved{" "}
+            {new Date(p.checked).toLocaleString()}. Peak hourly precipitation
+            probability includes snow. Conditions can differ at nearby passes
+            and valleys.
+          </p>
+          {stale && <strong>Saved forecast. Refresh before using it.</strong>}
           {days.map(({ d, weather: w }) => (
             <p key={d}>
               {date(d)} ·{" "}
@@ -579,7 +689,13 @@ export function Details({
                   w.high +
                   "°C · " +
                   (w.rain ?? "—") +
-                  "% rain · " +
+                  "% precipitation · " +
+                  describe(w) +
+                  (w.snow != null ? " · " + w.snow + " cm snow" : "") +
+                  (w.precip != null
+                    ? " · " + w.precip + " mm total precipitation"
+                    : "") +
+                  " · " +
                   (w.wind ?? "—") +
                   " km/h wind"
                 : p.weather
@@ -641,40 +757,28 @@ export function Details({
             Listings only. Verify guest reviews, availability and rates
             externally.
           </p>
-          <select
-            aria-label="Hotel search center"
-            value={near}
-            onChange={(e) => {
-              anchor(e.target.value);
-              found(undefined);
-            }}
-          >
-            <option value="">City center</option>
-            {p.stops
-              .filter((v) => used.includes(v.id))
-              .map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name}
-                </option>
-              ))}
-          </select>
+          {!p.localStays && (
+            <select
+              aria-label="Hotel search center"
+              value={near}
+              onChange={(e) => {
+                anchor(e.target.value);
+                found(undefined);
+              }}
+            >
+              <option value="">City center</option>
+              {p.stops
+                .filter((v) => used.includes(v.id))
+                .map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name}
+                  </option>
+                ))}
+            </select>
+          )}
           <div className="row">
             {[3, 8].map((k) => (
-              <button
-                key={k}
-                disabled={busy}
-                onClick={() =>
-                  run(async () =>
-                    found(
-                      await call("hotels", {
-                        city: c.id || c,
-                        anchor: near,
-                        wide: k === 8,
-                      }),
-                    ),
-                  )
-                }
-              >
+              <button key={k} disabled={busy} onClick={() => getHotels(k)}>
                 Search {k} km
               </button>
             ))}
@@ -686,11 +790,51 @@ export function Details({
                 : "Hotel feed unavailable."}
             </p>
           )}
-          {hotels?.hotels?.map((v) => (
-            <p key={v.id}>
-              <a href={map(v.name + " " + c.name)}>{v.name}</a> · {v.address}
-            </p>
+          {shownHotels.map((v) => (
+            <article key={v.id}>
+              <h3>{v.name}</h3>
+              <p>{v.address}</p>
+              <div className="row">
+                {v.source && (
+                  <a href={v.source} target="_blank" rel="noreferrer">
+                    {v.id.startsWith("stay") ? "View property" : "Map listing"}{" "}
+                    ↗
+                  </a>
+                )}
+                <a
+                  href={map(v.name + " " + placeName(c))}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Check reviews ↗
+                </a>
+              </div>
+            </article>
           ))}
+          {!shownHotels.length && !busy && (
+            <p>
+              No local listings returned. Check hotels and homestays directly.
+            </p>
+          )}
+          <div className="row">
+            <a
+              target="_blank"
+              rel="noreferrer"
+              href={
+                "https://www.booking.com/searchresults.html?" +
+                new URLSearchParams({
+                  ss: placeName(c),
+                  group_adults: String(f.party),
+                  no_rooms: String(rooms),
+                  ...(days.length > 1
+                    ? { checkin: p.dates[0], checkout: p.dates.at(-1)! }
+                    : {}),
+                })
+              }
+            >
+              Check dates on Booking.com ↗
+            </a>
+          </div>
           <a
             href={map(
               "Hotels near " +
@@ -709,29 +853,43 @@ export function Details({
         <section className="panel">
           <h2>Trip estimate</h2>
           <p>
-            {f.party} travelers · {days.length - 1} nights · Enter your own
-            estimates.
+            {f.party} travelers · {rooms} rooms · {days.length - 1} nights.{" "}
+            {estimated
+              ? t.budget
+                ? "AI estimates"
+                : "Starter allowances"
+              : "Enter your own rates"}{" "}
+            · No live quotes. Excludes travel to and from {c.name}. Edit any
+            amount. Contingency defaults to 10%.
           </p>
           <div className="grid">
             <label>
               Currency
               <select
                 value={t.currency}
-                onChange={(e) => edit({ currency: e.target.value })}
+                onChange={(e) => {
+                  if (
+                    !Object.keys(t.costs).length ||
+                    confirm(
+                      "Change currency and clear manual amounts? This does not convert prices.",
+                    )
+                  )
+                    edit({ currency: e.target.value, costs: {} });
+                }}
               >
                 {["INR", "EUR", "USD", "GBP", "JPY", "CAD", "AUD"].map((v) => (
                   <option key={v}>{v}</option>
                 ))}
               </select>
             </label>
-            {categories.map((k) => (
+            {categories.map((k, i) => (
               <label key={k}>
                 {k}
                 <input
                   type="number"
                   min={0}
                   placeholder="Unknown"
-                  value={t.costs[k] ?? ""}
+                  value={values[i]}
                   onChange={(e) =>
                     edit({
                       costs: {
@@ -747,11 +905,24 @@ export function Details({
               </label>
             ))}
           </div>
-          <h3>
-            {categories.some((k) => !t.costs[k]) ? "Partial total" : "Total"} ·{" "}
-            {t.currency} {total.toFixed(2)}
-          </h3>
-          {(total / f.party).toFixed(2)} per person
+          {total === null ? (
+            <p>Enter costs to see your total.</p>
+          ) : (
+            <>
+              <h3>
+                {values.some((x, i) => !x && (i !== 0 || days.length > 1))
+                  ? "Partial total"
+                  : "Estimated total"}{" "}
+                · {t.currency} {total.toFixed(2)}
+              </h3>
+              {(total / f.party).toFixed(2)} per person
+            </>
+          )}
+          {Object.keys(t.costs).length > 0 && (
+            <button onClick={() => edit({ costs: {} })}>
+              Reset manual amounts
+            </button>
+          )}
         </section>
       )}
       {tab === "Packing" && (
@@ -821,7 +992,7 @@ export function Details({
               {coverage(x)
                 ? x.weather?.filter(
                     (w) => x.dates.includes(w.date) && w.rain >= 60,
-                  ).length + " rainy days in forecast"
+                  ).length + " days with ≥60% precipitation chance"
                 : "Weather unknown"}
             </article>
           ))}

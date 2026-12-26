@@ -32,6 +32,7 @@ import {
   countDays,
   date,
   verdict,
+  placeName,
   type City,
   type Trip,
   type Pref,
@@ -144,7 +145,16 @@ function Login({ on }: { on: () => Promise<void> }) {
     </div>
   );
 }
-function Planner({ open }: { open: (t: Trip) => void }) {
+function Planner({
+  open,
+  ai,
+  owner,
+}: {
+  open: (t: Trip) => void;
+  ai: boolean;
+  owner: boolean;
+}) {
+  const [withAI, enable] = useState(ai && owner);
   const [manual, toggle] = useState(false),
     [coords, enter] = useState(""),
     [cc, country] = useState("");
@@ -172,7 +182,7 @@ function Planner({ open }: { open: (t: Trip) => void }) {
   function choose(c: Partial<City>) {
     toggle(false);
     select(c);
-    query([c.name, c.region, c.country].filter(Boolean).join(", "));
+    query(placeName(c));
     list([]);
     note("");
   }
@@ -242,7 +252,7 @@ function Planner({ open }: { open: (t: Trip) => void }) {
         count,
         mode: f.mode,
       });
-      open({
+      const trip: Trip = {
         p,
         f,
         pins: {},
@@ -252,7 +262,27 @@ function Planner({ open }: { open: (t: Trip) => void }) {
         checked: [],
         costs: {},
         currency: p.c.cc === "IN" ? "INR" : "USD",
-      });
+      };
+      if (withAI && ai) {
+        try {
+          const result = await call("ai", {
+            ...f,
+            payload: p.payload,
+            sig: p.sig,
+            day: -1,
+            job: crypto.randomUUID(),
+          });
+          p.stops.push(...result.additions);
+          trip.order = { "-1": result.order };
+          trip.budget = result.budget;
+          trip.pack = result.pack;
+          trip.usage = result.usage;
+          trip.aiNotice = "AI-assisted itinerary";
+        } catch (err) {
+          trip.aiNotice = "Standard itinerary · " + (err as Error).message;
+        }
+      }
+      open(trip);
     } catch (e) {
       note((e as Error).message);
     } finally {
@@ -302,9 +332,12 @@ function Planner({ open }: { open: (t: Trip) => void }) {
                 </button>
                 {items.map((c) => (
                   <button key={c.id} onClick={() => choose(c)}>
-                    {[c.name, c.region, c.country].filter(Boolean).join(" · ")}{" "}
+                    {[c.name, c.subdistrict, c.district, c.region, c.country]
+                      .filter(Boolean)
+                      .join(" · ")}{" "}
                     <small>
-                      {c.lat.toFixed(2)}, {c.lon.toFixed(2)}
+                      {c.lat.toFixed(3)}, {c.lon.toFixed(3)}{" "}
+                      {c.elevation != null && " · " + c.elevation + " m"}
                     </small>
                   </button>
                 ))}
@@ -342,11 +375,28 @@ function Planner({ open }: { open: (t: Trip) => void }) {
               </>
             ) : (
               <>
-                Plan my trip <ArrowRight />
+                {withAI ? "Plan with AI" : "Plan my trip"} <ArrowRight />
               </>
             )}
           </button>
         </div>
+        {ai && (
+          <div className="aiopt">
+            <label>
+              <input
+                type="checkbox"
+                disabled={busy}
+                checked={withAI}
+                onChange={(e) => enable(e.target.checked)}
+              />
+              Use AI for the itinerary and budget
+            </label>
+            <small>
+              One request shares your destination, pin, dates, forecast, stops
+              and preferences with Workers AI. Reserves 138 neurons.
+            </small>
+          </div>
+        )}
         {manual && (
           <div className="manual">
             <div className="grid">
@@ -814,7 +864,11 @@ function App() {
             back={() => go("Planner")}
           />
         ) : (
-          <Planner open={(t) => go("Planner", t)} />
+          <Planner
+            ai={user.ai}
+            owner={user.owner}
+            open={(t) => go("Planner", t)}
+          />
         )}
       </main>
     </>

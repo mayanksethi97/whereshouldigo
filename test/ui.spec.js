@@ -87,6 +87,33 @@ test("search qualified city name and choose correct match", async ({
     .first()
     .click();
   await expect(page.getByPlaceholder("Search any city worldwide")).toHaveValue(
-    "Paris, Texas, United States",
+    "Paris, Lamar, Texas, United States",
   );
+});
+test("Shoja Kullu has real stay links, a nonzero editable estimate and weather location", async ({
+  page,
+}) => {
+  test.setTimeout(55000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/?sample");
+  await page.getByPlaceholder("Search any city worldwide").fill("Shoja");
+  await page
+    .locator(".results button")
+    .filter({ hasText: "Kullu" })
+    .first()
+    .click();
+  await page.getByText("Plan my trip").click();
+  await expect(page.getByText("Save trip")).toBeVisible({ timeout: 20000 });
+  await page.screenshot({ path: "test-results/shoja.png", fullPage: true });
+  await page.getByRole("button", { name: "Stays", exact: true }).click();
+  await expect(
+    page.getByText("The Hosteller Shoja", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Budget", exact: true }).click();
+  await expect(page.locator("input[type=number]").first()).toHaveValue("2200");
+  await page.getByRole("button", { name: "Conditions", exact: true }).click();
+  await expect(page.getByText(/31.5589|31.5590/)).toBeVisible();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
 });
